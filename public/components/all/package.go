@@ -54,6 +54,7 @@ import (
 	_ "github.com/warpstreamlabs/bento/public/components/redis"
 	_ "github.com/warpstreamlabs/bento/public/components/s2"
 	_ "github.com/warpstreamlabs/bento/public/components/sentry"
+	_ "github.com/warpstreamlabs/bento/public/components/ftp"
 	_ "github.com/warpstreamlabs/bento/public/components/sftp"
 	_ "github.com/warpstreamlabs/bento/public/components/slack"
 	_ "github.com/warpstreamlabs/bento/public/components/snowflake"

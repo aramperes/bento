@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +21,8 @@ const (
 	siFieldAddress             = "address"
 	siFieldCredentials         = "credentials"
 	siFieldPaths               = "paths"
+	siFieldIgnorePrefix        = "ignore_prefix"
+	siFieldIgnoreSuffix        = "ignore_suffix"
 	siFieldDeleteOnFinish      = "delete_on_finish"
 	siFieldWatcher             = "watcher"
 	siFieldWatcherEnabled      = "enabled"
@@ -49,6 +53,12 @@ You can access these metadata fields using [function interpolation](/docs/config
 				Description("The credentials to use to log into the target server."),
 			service.NewStringListField(siFieldPaths).
 				Description("A list of paths to consume sequentially. Glob patterns are supported."),
+			service.NewStringField(siFieldIgnorePrefix).
+				Description("If non-empty, files whose base name starts with this prefix are skipped.").
+				Default(""),
+			service.NewStringField(siFieldIgnoreSuffix).
+				Description("If non-empty, files whose base name ends with this suffix are skipped.").
+				Default(""),
 			service.NewAutoRetryNacksToggleField(),
 		).
 		Fields(codec.DeprecatedCodecFields("to_the_end")...).
@@ -98,6 +108,8 @@ type sftpReader struct {
 	// Config
 	address        string
 	paths          []string
+	ignorePrefix   string
+	ignoreSuffix   string
 	creds          Credentials
 	scannerCtor    codec.DeprecatedFallbackCodec
 	deleteOnFinish bool
@@ -126,6 +138,12 @@ func newSFTPReaderFromParsed(conf *service.ParsedConfig, mgr *service.Resources)
 		return
 	}
 	if s.paths, err = conf.FieldStringList(siFieldPaths); err != nil {
+		return
+	}
+	if s.ignorePrefix, err = conf.FieldString(siFieldIgnorePrefix); err != nil {
+		return
+	}
+	if s.ignoreSuffix, err = conf.FieldString(siFieldIgnoreSuffix); err != nil {
 		return
 	}
 	if s.creds, err = credentialsFromParsed(conf.Namespace(siFieldCredentials)); err != nil {
@@ -342,6 +360,8 @@ type watcherPathProvider struct {
 	pollInterval time.Duration
 	minAge       time.Duration
 	targetPaths  []string
+	ignorePrefix string
+	ignoreSuffix string
 
 	expandedPaths []string
 	nextPoll      time.Time
@@ -373,6 +393,13 @@ func (w *watcherPathProvider) Next(ctx context.Context, client *sftp.Client) (st
 			}
 
 			for _, path := range paths {
+				base := filepath.Base(path)
+				if w.ignorePrefix != "" && strings.HasPrefix(base, w.ignorePrefix) {
+					continue
+				}
+				if w.ignoreSuffix != "" && strings.HasSuffix(base, w.ignoreSuffix) {
+					continue
+				}
 				info, err := client.Stat(path)
 				if err != nil {
 					w.mgr.Logger().With("error", err, "path", path).Warn("Failed to stat path")
@@ -428,7 +455,16 @@ func (s *sftpReader) getFilePathProvider(_ context.Context) pathProvider {
 				s.log.Warnf("Failed to scan files from path %v: %v", p, err)
 				continue
 			}
-			filepaths = append(filepaths, paths...)
+			for _, fp := range paths {
+				base := filepath.Base(fp)
+				if s.ignorePrefix != "" && strings.HasPrefix(base, s.ignorePrefix) {
+					continue
+				}
+				if s.ignoreSuffix != "" && strings.HasSuffix(base, s.ignoreSuffix) {
+					continue
+				}
+				filepaths = append(filepaths, fp)
+			}
 		}
 		return &staticPathProvider{expandedPaths: filepaths}
 	}
@@ -439,5 +475,7 @@ func (s *sftpReader) getFilePathProvider(_ context.Context) pathProvider {
 		pollInterval: s.watcherPollInterval,
 		minAge:       s.watcherMinAge,
 		targetPaths:  s.paths,
+		ignorePrefix: s.ignorePrefix,
+		ignoreSuffix: s.ignoreSuffix,
 	}
 }
