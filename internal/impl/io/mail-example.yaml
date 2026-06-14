@@ -75,6 +75,8 @@ pipeline:
     - mime_encode:
         content_type: mixed
         subject: '${! meta("mime_subject").uppercase() }'
+        headers:
+          X-Routed-By: Bento
 
 output:
   # stdout: {}

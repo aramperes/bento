@@ -24,6 +24,7 @@ const (
 	mimeEncodeFieldSubject   = "subject"
 	mimeEncodeFieldDate      = "date"
 	mimeEncodeFieldMessageID = "message_id"
+	mimeEncodeFieldHeaders   = "headers"
 )
 
 func mimeEncodeProcSpec() *service.ConfigSpec {
@@ -86,7 +87,10 @@ the ` + "`smtp_server`" + ` input and split with ` + "`mime_decode`" + `.
 			Default(`${! meta("mime_date").or("") }`)).
 		Field(service.NewInterpolatedStringField(mimeEncodeFieldMessageID).
 			Description("Value for the `Message-Id` header. Supports interpolation. Set to an empty string to omit.").
-			Default(`${! meta("mime_message_id").or("") }`))
+			Default(`${! meta("mime_message_id").or("") }`)).
+		Field(service.NewInterpolatedStringMapField(mimeEncodeFieldHeaders).
+			Description("An optional map of additional RFC 5322 headers to include in the output message. Keys are header names, values support interpolation. Headers are written after the standard fields.").
+			Default(map[string]any{}))
 }
 
 func init() {
@@ -104,6 +108,7 @@ func init() {
 type mimeEncodeProc struct {
 	contentType string
 	headers     [6]*service.InterpolatedString // From, To, Cc, Subject, Date, Message-Id
+	extraHeaders map[string]*service.InterpolatedString
 }
 
 func newMIMEEncodeFromParsed(conf *service.ParsedConfig) (*mimeEncodeProc, error) {
@@ -119,6 +124,9 @@ func newMIMEEncodeFromParsed(conf *service.ParsedConfig) (*mimeEncodeProc, error
 		if p.headers[i], err = conf.FieldInterpolatedString(field); err != nil {
 			return nil, err
 		}
+	}
+	if p.extraHeaders, err = conf.FieldInterpolatedStringMap(mimeEncodeFieldHeaders); err != nil {
+		return nil, err
 	}
 	return p, nil
 }
@@ -151,6 +159,16 @@ func (p *mimeEncodeProc) encodeBatch(batch service.MessageBatch) (*service.Messa
 		}
 	}
 	buf.WriteString("MIME-Version: 1.0\r\n")
+
+	for name, expr := range p.extraHeaders {
+		v, err := expr.TryString(first)
+		if err != nil {
+			return nil, fmt.Errorf("evaluating header %s: %w", name, err)
+		}
+		if v != "" {
+			fmt.Fprintf(&buf, "%s: %s\r\n", name, v)
+		}
+	}
 
 	if len(batch) == 1 {
 		if err := writeMIMESinglePart(&buf, batch[0]); err != nil {
