@@ -1,0 +1,78 @@
+http:
+  enabled: true
+  address: 0.0.0.0:4195
+  root_path: /bento
+  debug_endpoints: false
+  cert_file: ""
+  key_file: ""
+  cors:
+    enabled: false
+    allowed_origins: []
+    allowed_headers: []
+    allowed_methods:
+      - GET
+      - HEAD
+      - POST
+      - PUT
+      - PATCH
+      - DELETE
+  basic_auth:
+    enabled: false
+    realm: restricted
+    username: ""
+    password_hash: ""
+    algorithm: sha256
+    salt: ""
+input:
+  smtp_server:
+    address: :2525
+    domain: localhost
+    max_message_bytes: 10485760
+    max_recipients: 50
+    tls:
+      cert_file: "" # No default (optional)
+      key_file: "" # No default (optional)
+    auto_replay_nacks: true
+buffer:
+  none: {}
+pipeline:
+  threads: -1
+output:
+  lmtp:
+    network: tcp
+    address: localhost:2424
+    timeout: 10s
+input_resources: []
+processor_resources: []
+output_resources: []
+cache_resources: []
+rate_limit_resources: []
+logger:
+  level: INFO
+  format: logfmt
+  add_timestamp: false
+  level_name: level
+  timestamp_name: time
+  message_name: msg
+  static_fields:
+    '@service': bento
+  file:
+    path: ""
+    rotate: false
+    rotate_max_age_days: 0
+  log_all_errors: false
+metrics:
+  prometheus: {}
+  mapping: ""
+tracer:
+  none: {}
+shutdown_delay: 0s
+shutdown_timeout: 20s
+error_handling:
+  strategy: none
+  log:
+    enabled: false
+    add_payload: false
+    sampling_ratio: 1
+tests: []
+
