@@ -250,16 +250,19 @@ func buildMIMEPartHeader(msg *service.Message) textproto.MIMEHeader {
 		}
 	}
 	if disp != "" {
-		dispParams := map[string]string{}
+		v := disp
 		if fn, ok := msg.MetaGet("mime_filename"); ok && fn != "" {
-			dispParams["filename"] = fn
-		}
-		if len(dispParams) > 0 {
-			if formatted := mime.FormatMediaType(disp, dispParams); formatted != "" {
-				disp = formatted
+			// mime.FormatMediaType only accepts type/subtype tokens, so use a dummy
+			// type to get correctly quoted/encoded parameter syntax, then extract
+			// the "; key=value" suffix.
+			result := mime.FormatMediaType("a/b", map[string]string{"filename": fn})
+			if idx := strings.Index(result, ";"); idx >= 0 {
+				v = disp + result[idx:]
+			} else {
+				v = disp + `; filename="` + fn + `"`
 			}
 		}
-		hdr.Set("Content-Disposition", disp)
+		hdr.Set("Content-Disposition", v)
 	}
 
 	// Content-Id (re-wrap with angle brackets)
