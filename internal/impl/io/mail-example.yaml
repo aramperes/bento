@@ -38,16 +38,34 @@ buffer:
 pipeline:
   threads: -1
   processors:
+    # Split raw MIME email into one message per part (body, attachments, etc.)
     - mime_decode: {}
-    - mapping: |
-        root = meta()
+
+    # Group parts by Message-Id so that parts from the same email are always
+    # processed as a single batch, even if upstream delivers multiple emails
+    # in the same window.
+    - group_by_value:
+        value: '${! meta("mime_message_id") }'
+
+    # Conditionally transform only plain-text body parts; attachments and
+    # HTML parts pass through unmodified.
+    - switch:
+        - check: 'meta("mime_part_type") == "body" && meta("mime_content_type") == "text/plain"'
+          processors:
+            - mapping: 'root = content().string().uppercase()'
+
+    # Reassemble the (possibly modified) parts back into a single MIME email.
+    - mime_encode:
+        content_type: mixed
+        subject: '${! meta("mime_subject").uppercase() }'
 
 output:
-  stdout: {}
-  # lmtp:
-  #   network: tcp
-  #   address: localhost:2424
-  #   timeout: 10s
+  lmtp:
+    network: tcp
+    address: localhost:2424
+    from: '${! meta("smtp_from") }'
+    to: '${! meta("smtp_to") }'
+    timeout: 10s
 input_resources: []
 processor_resources: []
 output_resources: []
