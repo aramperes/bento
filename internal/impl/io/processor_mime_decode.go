@@ -154,9 +154,9 @@ func emitLeaf(origin *service.Message, mediaType string, ctParams map[string]str
 	if filename != "" {
 		m.MetaSet("mime_filename", filename)
 	}
-	if disposition != "" {
-		m.MetaSet("mime_disposition", disposition)
-	}
+	// Always set mime_disposition (even to "") so mime_encode can distinguish
+	// "original had no Content-Disposition header" from "new part with no metadata".
+	m.MetaSet("mime_disposition", disposition)
 	if cid := hdr.Get("Content-Id"); cid != "" {
 		m.MetaSet("mime_content_id", strings.Trim(cid, "<>"))
 	}

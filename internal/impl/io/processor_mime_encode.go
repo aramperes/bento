@@ -18,13 +18,14 @@ import (
 const mimeEncodeFieldContentType = "content_type"
 
 const (
-	mimeEncodeFieldFrom      = "from"
-	mimeEncodeFieldTo        = "to"
-	mimeEncodeFieldCc        = "cc"
-	mimeEncodeFieldSubject   = "subject"
-	mimeEncodeFieldDate      = "date"
-	mimeEncodeFieldMessageID = "message_id"
-	mimeEncodeFieldHeaders   = "headers"
+	mimeEncodeFieldFrom               = "from"
+	mimeEncodeFieldTo                 = "to"
+	mimeEncodeFieldCc                 = "cc"
+	mimeEncodeFieldSubject            = "subject"
+	mimeEncodeFieldDate               = "date"
+	mimeEncodeFieldMessageID          = "message_id"
+	mimeEncodeFieldHeaders            = "headers"
+	mimeEncodeFieldContentDisposition = "content_disposition"
 )
 
 func mimeEncodeProcSpec() *service.ConfigSpec {
@@ -90,7 +91,10 @@ the ` + "`smtp_server`" + ` input and split with ` + "`mime_decode`" + `.
 			Default(`${! meta("mime_message_id").or("") }`)).
 		Field(service.NewInterpolatedStringMapField(mimeEncodeFieldHeaders).
 			Description("An optional map of additional RFC 5322 headers to include in the output message. Keys are header names, values support interpolation. Headers are written after the standard fields.").
-			Default(map[string]any{}))
+			Default(map[string]any{})).
+		Field(service.NewInterpolatedStringField(mimeEncodeFieldContentDisposition).
+			Description("Value for the `Content-Disposition` header written on each part. Supports interpolation evaluated per-part. Set to an empty string to omit the header.").
+			Default(`${! meta("mime_disposition").or("") }`))
 }
 
 func init() {
@@ -106,9 +110,10 @@ func init() {
 }
 
 type mimeEncodeProc struct {
-	contentType string
-	headers     [6]*service.InterpolatedString // From, To, Cc, Subject, Date, Message-Id
-	extraHeaders map[string]*service.InterpolatedString
+	contentType        string
+	headers            [6]*service.InterpolatedString // From, To, Cc, Subject, Date, Message-Id
+	extraHeaders       map[string]*service.InterpolatedString
+	contentDisposition *service.InterpolatedString
 }
 
 func newMIMEEncodeFromParsed(conf *service.ParsedConfig) (*mimeEncodeProc, error) {
@@ -126,6 +131,9 @@ func newMIMEEncodeFromParsed(conf *service.ParsedConfig) (*mimeEncodeProc, error
 		}
 	}
 	if p.extraHeaders, err = conf.FieldInterpolatedStringMap(mimeEncodeFieldHeaders); err != nil {
+		return nil, err
+	}
+	if p.contentDisposition, err = conf.FieldInterpolatedString(mimeEncodeFieldContentDisposition); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -171,7 +179,7 @@ func (p *mimeEncodeProc) encodeBatch(batch service.MessageBatch) (*service.Messa
 	}
 
 	if len(batch) == 1 {
-		if err := writeMIMESinglePart(&buf, batch[0]); err != nil {
+		if err := writeMIMESinglePart(p, &buf, batch[0]); err != nil {
 			return nil, err
 		}
 	} else {
@@ -187,8 +195,8 @@ func (p *mimeEncodeProc) encodeBatch(batch service.MessageBatch) (*service.Messa
 
 // writeMIMESinglePart writes part headers + encoded body directly into buf
 // with no multipart envelope.
-func writeMIMESinglePart(buf *bytes.Buffer, msg *service.Message) error {
-	hdr := buildMIMEPartHeader(msg)
+func writeMIMESinglePart(p *mimeEncodeProc, buf *bytes.Buffer, msg *service.Message) error {
+	hdr := buildMIMEPartHeader(p, msg)
 	for _, key := range []string{"Content-Type", "Content-Transfer-Encoding", "Content-Disposition", "Content-Id"} {
 		if v := hdr.Get(key); v != "" {
 			fmt.Fprintf(buf, "%s: %s\r\n", key, v)
@@ -209,7 +217,7 @@ func (p *mimeEncodeProc) writeMIMEMultipart(buf *bytes.Buffer, batch service.Mes
 	mw := multipart.NewWriter(&bodyBuf)
 
 	for _, msg := range batch {
-		hdr := buildMIMEPartHeader(msg)
+		hdr := buildMIMEPartHeader(p, msg)
 		pw, err := mw.CreatePart(hdr)
 		if err != nil {
 			return fmt.Errorf("creating MIME part: %w", err)
@@ -234,7 +242,7 @@ func (p *mimeEncodeProc) writeMIMEMultipart(buf *bytes.Buffer, batch service.Mes
 
 // buildMIMEPartHeader constructs the MIME part headers from the message metadata
 // set by mime_decode.
-func buildMIMEPartHeader(msg *service.Message) textproto.MIMEHeader {
+func buildMIMEPartHeader(p *mimeEncodeProc, msg *service.Message) textproto.MIMEHeader {
 	hdr := textproto.MIMEHeader{}
 
 	// Content-Type (with charset and name params)
@@ -259,14 +267,8 @@ func buildMIMEPartHeader(msg *service.Message) textproto.MIMEHeader {
 	// Content-Transfer-Encoding derived from media type
 	hdr.Set("Content-Transfer-Encoding", mimeTransferEncoding(ct))
 
-	// Content-Disposition — use stored disposition if present, otherwise infer
-	// from mime_part_type.
-	disp, _ := msg.MetaGet("mime_disposition")
-	if disp == "" {
-		if pt, _ := msg.MetaGet("mime_part_type"); pt == "attachment" {
-			disp = "attachment"
-		}
-	}
+	// Content-Disposition — evaluated from the content_disposition config field.
+	disp, _ := p.contentDisposition.TryString(msg)
 	if disp != "" {
 		v := disp
 		if fn, ok := msg.MetaGet("mime_filename"); ok && fn != "" {
